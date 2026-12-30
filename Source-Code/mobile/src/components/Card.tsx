@@ -4,12 +4,18 @@ import { colors, radius, spacing } from '@/theme/tokens';
 
 interface CardProps extends ViewProps {
   title?: string;
+  subtitle?: string;
 }
 
-export function Card({ title, style, children, ...props }: CardProps) {
+export function Card({ title, subtitle, style, children, ...props }: CardProps) {
   return (
     <View style={[styles.card, style]} {...props}>
-      {title ? <Text style={styles.title}>{title}</Text> : null}
+      {title ? (
+        <View style={styles.heading}>
+          <Text style={styles.title}>{title}</Text>
+          {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+        </View>
+      ) : null}
       {children}
     </View>
   );
@@ -28,5 +34,12 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     color: colors.textPrimary,
+  },
+  heading: {
+    gap: 2,
+  },
+  subtitle: {
+    fontSize: 12,
+    color: colors.textSecondary,
   },
 });
