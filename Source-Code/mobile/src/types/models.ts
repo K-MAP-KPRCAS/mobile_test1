@@ -89,6 +89,8 @@ export interface MaintenanceSchedule {
   nextDueDate: string;
   reminderDaysBefore: number;
   isActive: boolean;
+  assignedTechnicianId?: string | null;
+  status: 'scheduled' | 'in_progress' | 'completed' | 'overdue' | 'cancelled';
   updatedAt: string;
 }
 

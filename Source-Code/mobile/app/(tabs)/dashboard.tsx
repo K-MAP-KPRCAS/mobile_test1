@@ -109,8 +109,20 @@ export default function DashboardScreen() {
         maintenanceMachines: maintenanceResult.count ?? 0,
         upcomingServices: upcomingCountResult.count ?? 0,
         overdueServices: overdueCountResult.count ?? 0,
-        upcomingRows: (upcomingRowsResult.data ?? []) as ScheduleRow[],
-        breakdownRows: (breakdownRowsResult.data ?? []) as BreakdownRow[],
+        upcomingRows: (upcomingRowsResult.data ?? []).map((row) => ({
+          id: String(row.id),
+          title: String(row.title),
+          next_due_date: String(row.next_due_date),
+          machines: Array.isArray(row.machines) ? row.machines[0] ?? null : row.machines ?? null,
+        })),
+        breakdownRows: (breakdownRowsResult.data ?? []).map((row) => ({
+          id: String(row.id),
+          title: String(row.title),
+          severity: row.severity as BreakdownRow['severity'],
+          status: row.status as BreakdownRow['status'],
+          created_at: String(row.created_at),
+          machines: Array.isArray(row.machines) ? row.machines[0] ?? null : row.machines ?? null,
+        })),
       });
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Unable to load dashboard data.');

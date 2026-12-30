@@ -1,9 +1,18 @@
 from datetime import date
+from enum import Enum
 from typing import Optional
 
 from pydantic import BaseModel, Field
 
 from app.models import BreakdownSeverity, BreakdownStatus, MachineStatus
+
+
+class MaintenanceStatus(str, Enum):
+    scheduled = "scheduled"
+    in_progress = "in_progress"
+    completed = "completed"
+    overdue = "overdue"
+    cancelled = "cancelled"
 
 
 class MachineCreate(BaseModel):
@@ -21,12 +30,14 @@ class MachineCreate(BaseModel):
 
 
 class MachineUpdate(BaseModel):
+    asset_code: Optional[str] = Field(default=None, min_length=1, max_length=50)
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     category: Optional[str] = Field(default=None, max_length=80)
     location: Optional[str] = Field(default=None, max_length=120)
     manufacturer: Optional[str] = Field(default=None, max_length=120)
     model_number: Optional[str] = Field(default=None, max_length=120)
     status: Optional[MachineStatus] = None
+    install_date: Optional[date] = None
     operating_hours: Optional[float] = Field(default=None, ge=0)
     photo_url: Optional[str] = None
     notes: Optional[str] = None
@@ -40,6 +51,8 @@ class MaintenanceCreate(BaseModel):
     last_serviced_date: Optional[date] = None
     next_due_date: date
     reminder_days_before: int = Field(default=3, ge=0)
+    assigned_technician_id: Optional[str] = None
+    status: MaintenanceStatus = MaintenanceStatus.scheduled
     is_active: bool = True
 
 
@@ -50,6 +63,8 @@ class MaintenanceUpdate(BaseModel):
     last_serviced_date: Optional[date] = None
     next_due_date: Optional[date] = None
     reminder_days_before: Optional[int] = Field(default=None, ge=0)
+    assigned_technician_id: Optional[str] = None
+    status: Optional[MaintenanceStatus] = None
     is_active: Optional[bool] = None
 
 

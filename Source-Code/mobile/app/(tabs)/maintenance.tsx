@@ -1,45 +1,416 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Modal,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { supabase } from '@/api/supabase';
 import { Card } from '@/components/Card';
 import { Pill } from '@/components/Pill';
 import { useAuthStore } from '@/store/authStore';
 import { colors, radius, spacing } from '@/theme/tokens';
-import { canLogService } from '@/utils/rbac';
+import { canLogService, canManageSchedules } from '@/utils/rbac';
 
-const jobs = [
-  { name: 'CNC Mill 02', task: 'Lubrication & inspection', date: 'Today', tone: 'warning' as const },
-  { name: 'Laser Printer', task: 'Filter replacement', date: 'Tomorrow', tone: 'info' as const },
-  { name: 'Drill Press', task: 'Annual calibration', date: '18 Jul', tone: 'success' as const },
-];
+type ScheduleStatus = 'scheduled' | 'in_progress' | 'completed' | 'overdue' | 'cancelled';
+
+interface ScheduleRow {
+  id: string;
+  machine_id: string;
+  title: string;
+  description: string | null;
+  interval_days: number;
+  next_due_date: string;
+  last_serviced_date: string | null;
+  reminder_days_before: number;
+  assigned_technician_id: string | null;
+  status: ScheduleStatus;
+  is_active: boolean;
+  machines?: { name: string; asset_code: string } | null;
+  profiles?: { full_name: string } | null;
+}
+
+interface MachineOption {
+  id: string;
+  name: string;
+  asset_code: string;
+}
+
+interface TechnicianOption {
+  id: string;
+  full_name: string;
+  role: string;
+}
+
+const emptyForm = {
+  machine_id: '',
+  title: '',
+  description: '',
+  interval_days: '30',
+  next_due_date: '',
+  reminder_days_before: '3',
+  assigned_technician_id: '',
+};
 
 export default function MaintenanceScreen() {
   const role = useAuthStore((state) => state.role);
+  const profile = useAuthStore((state) => state.profile);
+  const canSchedule = canManageSchedules(role);
+  const canLog = canLogService(role);
+  const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
+  const [machines, setMachines] = useState<MachineOption[]>([]);
+  const [technicians, setTechnicians] = useState<TechnicianOption[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [modalVisible, setModalVisible] = useState(false);
+  const [editing, setEditing] = useState<ScheduleRow | null>(null);
+  const [form, setForm] = useState(emptyForm);
+
+  const loadMaintenance = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+    setError('');
+
+    if (!supabase) {
+      setError('Supabase is not configured.');
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+
+    try {
+      let scheduleQuery = supabase
+        .from('maintenance_schedules')
+        .select('id,machine_id,title,description,interval_days,next_due_date,last_serviced_date,reminder_days_before,assigned_technician_id,status,is_active,machines(name,asset_code),profiles(full_name)')
+        .order('next_due_date', { ascending: true });
+      let machineQuery = supabase.from('machines').select('id,name,asset_code').order('name');
+      let profileQuery = supabase.from('profiles').select('id,full_name,role').in('role', ['admin', 'technician']).order('full_name');
+
+      if (profile?.workshopId) {
+        scheduleQuery = scheduleQuery.eq('workshop_id', profile.workshopId);
+        machineQuery = machineQuery.eq('workshop_id', profile.workshopId);
+        profileQuery = profileQuery.eq('workshop_id', profile.workshopId);
+      }
+
+      const [scheduleResult, machineResult, profileResult] = await Promise.all([
+        scheduleQuery,
+        machineQuery,
+        profileQuery,
+      ]);
+      const failed = scheduleResult.error ?? machineResult.error ?? profileResult.error;
+      if (failed) throw new Error(failed.message);
+
+      setSchedules(normalizeSchedules(scheduleResult.data ?? []));
+      setMachines((machineResult.data ?? []) as MachineOption[]);
+      setTechnicians((profileResult.data ?? []) as TechnicianOption[]);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Unable to load maintenance data.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [profile?.workshopId]);
+
+  useEffect(() => {
+    void loadMaintenance();
+  }, [loadMaintenance]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm(emptyForm);
+    setModalVisible(true);
+  };
+
+  const openEdit = (schedule: ScheduleRow) => {
+    setEditing(schedule);
+    setForm({
+      machine_id: schedule.machine_id,
+      title: schedule.title,
+      description: schedule.description ?? '',
+      interval_days: String(schedule.interval_days),
+      next_due_date: schedule.next_due_date,
+      reminder_days_before: String(schedule.reminder_days_before),
+      assigned_technician_id: schedule.assigned_technician_id ?? '',
+    });
+    setModalVisible(true);
+  };
+
+  const saveSchedule = async () => {
+    if (!supabase) return;
+    if (!form.machine_id || !form.title.trim() || !form.next_due_date) {
+      setError('Machine, title, and service date are required.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(form.next_due_date)) {
+      setError('Service date must use YYYY-MM-DD.');
+      return;
+    }
+    const intervalDays = Number(form.interval_days);
+    const reminderDays = Number(form.reminder_days_before);
+    if (!Number.isInteger(intervalDays) || intervalDays <= 0 || !Number.isInteger(reminderDays) || reminderDays < 0) {
+      setError('Intervals and reminder days must be valid numbers.');
+      return;
+    }
+
+    const payload = {
+      machine_id: form.machine_id,
+      title: form.title.trim(),
+      description: form.description.trim() || null,
+      interval_days: intervalDays,
+      next_due_date: form.next_due_date,
+      reminder_days_before: reminderDays,
+      assigned_technician_id: form.assigned_technician_id || null,
+      workshop_id: profile?.workshopId ?? null,
+      status: editing?.status ?? 'scheduled',
+      is_active: editing?.is_active ?? true,
+    };
+
+    setLoading(true);
+    setError('');
+    const { error: saveError } = editing
+      ? await supabase.from('maintenance_schedules').update(payload).eq('id', editing.id)
+      : await supabase.from('maintenance_schedules').insert(payload);
+    setLoading(false);
+
+    if (saveError) {
+      setError(saveError.message);
+      return;
+    }
+    setModalVisible(false);
+    await loadMaintenance(true);
+  };
+
+  const updateStatus = async (schedule: ScheduleRow, status: ScheduleStatus) => {
+    if (!supabase) return;
+    setError('');
+    const { error: statusError } = await supabase
+      .from('maintenance_schedules')
+      .update({ status, is_active: status !== 'completed' && status !== 'cancelled' })
+      .eq('id', schedule.id);
+    if (statusError) setError(statusError.message);
+    else await loadMaintenance(true);
+  };
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const overdue = schedules.filter((schedule) =>
+    schedule.is_active &&
+    schedule.status !== 'completed' &&
+    new Date(`${schedule.next_due_date}T00:00:00`).getTime() < today.getTime(),
+  );
+  const upcoming = schedules.filter((schedule) =>
+    schedule.is_active &&
+    schedule.status !== 'completed' &&
+    new Date(`${schedule.next_due_date}T00:00:00`).getTime() >= today.getTime(),
+  );
+  const inProgress = schedules.filter((schedule) => schedule.status === 'in_progress').length;
+  const completed = schedules.filter((schedule) => schedule.status === 'completed').length;
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void loadMaintenance(true)} tintColor={colors.primary} />}
+      >
         <View style={styles.header}>
           <View><Text style={styles.eyebrow}>SERVICE CALENDAR</Text><Text style={styles.title}>Maintenance</Text></View>
-          {canLogService(role) ? <Pressable style={styles.addButton}><Text style={styles.addText}>＋ Log</Text></Pressable> : null}
+          {canSchedule ? (
+            <Pressable style={styles.addButton} onPress={openCreate}><Text style={styles.addText}>＋ Schedule</Text></Pressable>
+          ) : null}
         </View>
+
+        {error ? <View style={styles.errorCard}><Text style={styles.errorText}>{error}</Text></View> : null}
+
         <View style={styles.stats}>
-          <View style={styles.stat}><Text style={styles.statValue}>5</Text><Text style={styles.statLabel}>Due</Text></View>
-          <View style={styles.stat}><Text style={styles.statValue}>3</Text><Text style={styles.statLabel}>In progress</Text></View>
-          <View style={styles.stat}><Text style={styles.statValue}>12</Text><Text style={styles.statLabel}>Complete</Text></View>
+          <View style={styles.stat}><Text style={styles.statValue}>{overdue.length}</Text><Text style={styles.statLabel}>Overdue</Text></View>
+          <View style={styles.stat}><Text style={styles.statValue}>{inProgress}</Text><Text style={styles.statLabel}>In progress</Text></View>
+          <View style={styles.stat}><Text style={styles.statValue}>{completed}</Text><Text style={styles.statLabel}>Complete</Text></View>
         </View>
-        <Card title="Upcoming jobs" subtitle="Next 7 days">
-          {jobs.map((job) => (
-            <View key={job.name} style={styles.job}>
-              <View style={styles.jobIcon}><Text style={styles.jobIconText}>M</Text></View>
-              <View style={styles.copy}><Text style={styles.jobName}>{job.name}</Text><Text style={styles.task}>{job.task}</Text></View>
-              <Pill label={job.date} tone={job.tone} />
-            </View>
-          ))}
-        </Card>
+
+        <ScheduleCard
+          title="Overdue services"
+          subtitle={`${overdue.length} require attention`}
+          schedules={overdue}
+          canManage={canSchedule}
+          canLog={canLog}
+          onEdit={openEdit}
+          onStatus={updateStatus}
+        />
+
+        <ScheduleCard
+          title="Upcoming services"
+          subtitle="Scheduled maintenance"
+          schedules={upcoming}
+          canManage={canSchedule}
+          canLog={canLog}
+          onEdit={openEdit}
+          onStatus={updateStatus}
+        />
       </ScrollView>
+
+      <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{editing ? 'Edit schedule' : 'Create schedule'}</Text>
+              <Pressable onPress={() => setModalVisible(false)}><Text style={styles.closeText}>Close</Text></Pressable>
+            </View>
+
+            <Text style={styles.label}>Machine</Text>
+            <View style={styles.optionGrid}>
+              {machines.map((machine) => (
+                <Pressable
+                  key={machine.id}
+                  style={[styles.option, form.machine_id === machine.id && styles.optionActive]}
+                  onPress={() => setForm((current) => ({ ...current, machine_id: machine.id }))}
+                >
+                  <Text style={[styles.optionText, form.machine_id === machine.id && styles.optionTextActive]}>
+                    {machine.asset_code} · {machine.name}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <TextInput value={form.title} onChangeText={(value) => setForm((current) => ({ ...current, title: value }))} style={styles.input} placeholder="Service title" placeholderTextColor={colors.textMuted} />
+            <TextInput value={form.description} onChangeText={(value) => setForm((current) => ({ ...current, description: value }))} style={[styles.input, styles.textArea]} placeholder="Description" placeholderTextColor={colors.textMuted} multiline />
+            <TextInput value={form.next_due_date} onChangeText={(value) => setForm((current) => ({ ...current, next_due_date: value }))} style={styles.input} placeholder="Service date (YYYY-MM-DD)" placeholderTextColor={colors.textMuted} />
+            <View style={styles.inlineFields}>
+              <TextInput value={form.interval_days} onChangeText={(value) => setForm((current) => ({ ...current, interval_days: value }))} style={[styles.input, styles.inlineInput]} placeholder="Interval days" placeholderTextColor={colors.textMuted} keyboardType="number-pad" />
+              <TextInput value={form.reminder_days_before} onChangeText={(value) => setForm((current) => ({ ...current, reminder_days_before: value }))} style={[styles.input, styles.inlineInput]} placeholder="Remind before" placeholderTextColor={colors.textMuted} keyboardType="number-pad" />
+            </View>
+
+            <Text style={styles.label}>Assigned technician</Text>
+            <View style={styles.optionGrid}>
+              <Pressable
+                style={[styles.option, !form.assigned_technician_id && styles.optionActive]}
+                onPress={() => setForm((current) => ({ ...current, assigned_technician_id: '' }))}
+              >
+                <Text style={[styles.optionText, !form.assigned_technician_id && styles.optionTextActive]}>Unassigned</Text>
+              </Pressable>
+              {technicians.map((technician) => (
+                <Pressable
+                  key={technician.id}
+                  style={[styles.option, form.assigned_technician_id === technician.id && styles.optionActive]}
+                  onPress={() => setForm((current) => ({ ...current, assigned_technician_id: technician.id }))}
+                >
+                  <Text style={[styles.optionText, form.assigned_technician_id === technician.id && styles.optionTextActive]}>
+                    {technician.full_name || technician.role}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {error ? <Text style={styles.modalError}>{error}</Text> : null}
+            <Pressable style={styles.saveButton} onPress={() => void saveSchedule()} disabled={loading}>
+              <Text style={styles.saveText}>{loading ? 'Saving...' : editing ? 'Save changes' : 'Create schedule'}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
+}
+
+function ScheduleCard({
+  title,
+  subtitle,
+  schedules,
+  canManage,
+  canLog,
+  onEdit,
+  onStatus,
+}: {
+  title: string;
+  subtitle: string;
+  schedules: ScheduleRow[];
+  canManage: boolean;
+  canLog: boolean;
+  onEdit: (schedule: ScheduleRow) => void;
+  onStatus: (schedule: ScheduleRow, status: ScheduleStatus) => Promise<void>;
+}) {
+  return (
+    <Card title={title} subtitle={subtitle}>
+      {schedules.length === 0 ? (
+        <Text style={styles.emptyText}>No services in this list.</Text>
+      ) : schedules.map((schedule) => (
+        <View key={schedule.id} style={styles.job}>
+          <View style={styles.jobIcon}><Text style={styles.jobIconText}>M</Text></View>
+          <View style={styles.copy}>
+            <Text style={styles.jobName}>{schedule.machines?.name ?? 'Machine'}</Text>
+            <Text style={styles.task}>{schedule.title}</Text>
+            <Text style={styles.meta}>{formatDate(schedule.next_due_date)} · {schedule.profiles?.full_name ?? 'Unassigned'}</Text>
+          </View>
+          <Pill label={schedule.status.replaceAll('_', ' ')} tone={scheduleStatusTone(schedule.status, schedule.next_due_date)} />
+          {(canManage || canLog) ? (
+            <View style={styles.jobActions}>
+              {canManage ? (
+                <Pressable onPress={() => onEdit(schedule)} style={styles.iconButton}>
+                  <Text style={styles.iconButtonText}>Edit</Text>
+                </Pressable>
+              ) : null}
+              {canLog && schedule.status !== 'completed' ? (
+                <Pressable
+                  onPress={() => void onStatus(
+                    schedule,
+                    schedule.status === 'in_progress' ? 'completed' : 'in_progress',
+                  )}
+                  style={[styles.iconButton, styles.statusButton]}
+                >
+                  <Text style={[styles.iconButtonText, styles.statusButtonText]}>
+                    {schedule.status === 'in_progress' ? 'Complete' : 'Start'}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      ))}
+    </Card>
+  );
+}
+
+function normalizeSchedules(rows: unknown[]): ScheduleRow[] {
+  return rows.map((row) => {
+    const item = row as Record<string, unknown>;
+    const machines = Array.isArray(item.machines) ? item.machines[0] : item.machines;
+    const profiles = Array.isArray(item.profiles) ? item.profiles[0] : item.profiles;
+    return {
+      id: String(item.id),
+      machine_id: String(item.machine_id),
+      title: String(item.title),
+      description: typeof item.description === 'string' ? item.description : null,
+      interval_days: Number(item.interval_days ?? 30),
+      next_due_date: String(item.next_due_date),
+      last_serviced_date: typeof item.last_serviced_date === 'string' ? item.last_serviced_date : null,
+      reminder_days_before: Number(item.reminder_days_before ?? 3),
+      assigned_technician_id: typeof item.assigned_technician_id === 'string' ? item.assigned_technician_id : null,
+      status: (item.status as ScheduleStatus) ?? 'scheduled',
+      is_active: Boolean(item.is_active),
+      machines: machines as ScheduleRow['machines'],
+      profiles: profiles as ScheduleRow['profiles'],
+    };
+  });
+}
+
+function formatDate(value: string) {
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function scheduleStatusTone(status: ScheduleStatus, date: string): 'success' | 'warning' | 'danger' | 'info' {
+  if (status === 'completed') return 'success';
+  if (status === 'cancelled') return 'info';
+  if (status === 'in_progress') return 'warning';
+  if (new Date(`${date}T00:00:00`).getTime() < new Date().setHours(0, 0, 0, 0)) return 'danger';
+  return 'info';
 }
 
 const styles = StyleSheet.create({
@@ -50,14 +421,41 @@ const styles = StyleSheet.create({
   title: { color: colors.textPrimary, fontSize: 24, fontWeight: '800', marginTop: 3 },
   addButton: { height: 40, borderRadius: radius.md, backgroundColor: colors.primary, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
   addText: { color: colors.surface, fontSize: 13, fontWeight: '800' },
+  errorCard: { borderRadius: radius.md, backgroundColor: colors.dangerLight, padding: 10 },
+  errorText: { color: colors.danger, fontSize: 12 },
   stats: { flexDirection: 'row', gap: 8 },
   stat: { flex: 1, height: 82, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
   statValue: { color: colors.textPrimary, fontSize: 22, fontWeight: '800' },
   statLabel: { color: colors.textSecondary, fontSize: 11, fontWeight: '700', marginTop: 3 },
-  job: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  emptyText: { color: colors.textSecondary, fontSize: 13, paddingVertical: 8 },
+  job: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 4 },
   jobIcon: { width: 42, height: 42, borderRadius: radius.md, backgroundColor: '#EEF2F7', alignItems: 'center', justifyContent: 'center' },
   jobIconText: { color: '#64748B', fontWeight: '800' },
   copy: { flex: 1 },
   jobName: { color: colors.textPrimary, fontSize: 14, fontWeight: '700' },
   task: { color: colors.textSecondary, fontSize: 12, marginTop: 2 },
+  meta: { color: colors.textMuted, fontSize: 11, marginTop: 3 },
+  jobActions: { alignItems: 'flex-end', gap: 5 },
+  iconButton: { height: 28, borderRadius: radius.full, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
+  iconButtonText: { color: colors.primary, fontSize: 10, fontWeight: '800' },
+  statusButton: { backgroundColor: colors.primary, borderColor: colors.primary },
+  statusButtonText: { color: colors.surface },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(15,23,42,0.45)' },
+  modalCard: { maxHeight: '92%', backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: spacing.lg, gap: 10 },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  modalTitle: { color: colors.textPrimary, fontSize: 20, fontWeight: '800' },
+  closeText: { color: colors.primary, fontSize: 13, fontWeight: '800' },
+  label: { color: colors.textPrimary, fontSize: 13, fontWeight: '700' },
+  optionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  option: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.full, paddingHorizontal: 10, paddingVertical: 7 },
+  optionActive: { backgroundColor: colors.primaryLight, borderColor: colors.primary },
+  optionText: { color: colors.textSecondary, fontSize: 11, fontWeight: '700' },
+  optionTextActive: { color: colors.primary },
+  input: { height: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12, color: colors.textPrimary },
+  textArea: { height: 72, textAlignVertical: 'top', paddingTop: 12 },
+  inlineFields: { flexDirection: 'row', gap: 8 },
+  inlineInput: { flex: 1 },
+  modalError: { color: colors.danger, fontSize: 12 },
+  saveButton: { height: 48, borderRadius: radius.md, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  saveText: { color: colors.surface, fontSize: 14, fontWeight: '800' },
 });
