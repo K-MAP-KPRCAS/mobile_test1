@@ -48,6 +48,21 @@ interface TechnicianOption {
   role: string;
 }
 
+interface ServiceRow {
+  id: string;
+  machine_id: string;
+  schedule_id: string | null;
+  service_date: string;
+  summary: string;
+  parts_replaced: string | null;
+  remarks: string | null;
+  cost: number;
+  duration_minutes: number;
+  status_after: 'operational' | 'maintenance_due' | 'under_maintenance' | 'out_of_service' | 'retired';
+  machines?: { name: string; asset_code: string } | null;
+  profiles?: { full_name: string } | null;
+}
+
 const emptyForm = {
   machine_id: '',
   title: '',
@@ -58,6 +73,16 @@ const emptyForm = {
   assigned_technician_id: '',
 };
 
+const emptyServiceForm = {
+  service_date: new Date().toISOString().slice(0, 10),
+  summary: '',
+  parts_replaced: '',
+  remarks: '',
+  cost: '',
+  duration_minutes: '',
+  status_after: 'operational' as ServiceRow['status_after'],
+};
+
 export default function MaintenanceScreen() {
   const role = useAuthStore((state) => state.role);
   const profile = useAuthStore((state) => state.profile);
@@ -66,6 +91,11 @@ export default function MaintenanceScreen() {
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
   const [machines, setMachines] = useState<MachineOption[]>([]);
   const [technicians, setTechnicians] = useState<TechnicianOption[]>([]);
+  const [serviceRecords, setServiceRecords] = useState<ServiceRow[]>([]);
+  const [historyMachineId, setHistoryMachineId] = useState('all');
+  const [serviceModalVisible, setServiceModalVisible] = useState(false);
+  const [completingSchedule, setCompletingSchedule] = useState<ScheduleRow | null>(null);
+  const [serviceForm, setServiceForm] = useState(emptyServiceForm);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -92,24 +122,32 @@ export default function MaintenanceScreen() {
         .order('next_due_date', { ascending: true });
       let machineQuery = supabase.from('machines').select('id,name,asset_code').order('name');
       let profileQuery = supabase.from('profiles').select('id,full_name,role').in('role', ['admin', 'technician']).order('full_name');
+      let serviceQuery = supabase
+        .from('service_records')
+        .select('id,machine_id,schedule_id,service_date,summary,parts_replaced,remarks,cost,duration_minutes,status_after,machines(name,asset_code),profiles(full_name)')
+        .order('service_date', { ascending: false })
+        .limit(50);
 
       if (profile?.workshopId) {
         scheduleQuery = scheduleQuery.eq('workshop_id', profile.workshopId);
         machineQuery = machineQuery.eq('workshop_id', profile.workshopId);
         profileQuery = profileQuery.eq('workshop_id', profile.workshopId);
+        serviceQuery = serviceQuery.eq('workshop_id', profile.workshopId);
       }
 
-      const [scheduleResult, machineResult, profileResult] = await Promise.all([
+      const [scheduleResult, machineResult, profileResult, serviceResult] = await Promise.all([
         scheduleQuery,
         machineQuery,
         profileQuery,
+        serviceQuery,
       ]);
-      const failed = scheduleResult.error ?? machineResult.error ?? profileResult.error;
+      const failed = scheduleResult.error ?? machineResult.error ?? profileResult.error ?? serviceResult.error;
       if (failed) throw new Error(failed.message);
 
       setSchedules(normalizeSchedules(scheduleResult.data ?? []));
       setMachines((machineResult.data ?? []) as MachineOption[]);
       setTechnicians((profileResult.data ?? []) as TechnicianOption[]);
+      setServiceRecords(normalizeServiceRecords(serviceResult.data ?? []));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Unable to load maintenance data.');
     } finally {
@@ -188,14 +226,81 @@ export default function MaintenanceScreen() {
   };
 
   const updateStatus = async (schedule: ScheduleRow, status: ScheduleStatus) => {
+    if (status === 'completed') {
+      setCompletingSchedule(schedule);
+      setServiceForm({
+        ...emptyServiceForm,
+        summary: schedule.title,
+      });
+      setServiceModalVisible(true);
+      return;
+    }
     if (!supabase) return;
     setError('');
     const { error: statusError } = await supabase
       .from('maintenance_schedules')
-      .update({ status, is_active: status !== 'completed' && status !== 'cancelled' })
+      .update({ status, is_active: status !== 'cancelled' })
       .eq('id', schedule.id);
     if (statusError) setError(statusError.message);
     else await loadMaintenance(true);
+  };
+
+  const saveServiceRecord = async () => {
+    if (!supabase || !completingSchedule) return;
+    if (!serviceForm.summary.trim()) {
+      setError('Service description is required.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(serviceForm.service_date)) {
+      setError('Service date must use YYYY-MM-DD.');
+      return;
+    }
+    const cost = Number(serviceForm.cost || 0);
+    const duration = Number(serviceForm.duration_minutes || 0);
+    if (!Number.isFinite(cost) || cost < 0 || !Number.isInteger(duration) || duration < 0) {
+      setError('Expense and duration must be valid numbers.');
+      return;
+    }
+
+    setLoading(true);
+    setError('');
+    const { error: recordError } = await supabase.from('service_records').insert({
+      workshop_id: profile?.workshopId ?? null,
+      machine_id: completingSchedule.machine_id,
+      schedule_id: completingSchedule.id,
+      technician_id: profile?.id ?? null,
+      service_date: serviceForm.service_date,
+      summary: serviceForm.summary.trim(),
+      parts_replaced: serviceForm.parts_replaced.trim() || null,
+      remarks: serviceForm.remarks.trim() || null,
+      cost,
+      duration_minutes: duration,
+      status_after: serviceForm.status_after,
+    });
+
+    if (recordError) {
+      setLoading(false);
+      setError(recordError.message);
+      return;
+    }
+
+    const { error: statusError } = await supabase
+      .from('maintenance_schedules')
+      .update({
+        status: 'completed',
+        is_active: false,
+        last_serviced_date: serviceForm.service_date,
+      })
+      .eq('id', completingSchedule.id);
+
+    setLoading(false);
+    if (statusError) {
+      setError(statusError.message);
+      return;
+    }
+    setServiceModalVisible(false);
+    setCompletingSchedule(null);
+    await loadMaintenance(true);
   };
 
   const today = new Date();
@@ -212,6 +317,9 @@ export default function MaintenanceScreen() {
   );
   const inProgress = schedules.filter((schedule) => schedule.status === 'in_progress').length;
   const completed = schedules.filter((schedule) => schedule.status === 'completed').length;
+  const filteredHistory = historyMachineId === 'all'
+    ? serviceRecords
+    : serviceRecords.filter((record) => record.machine_id === historyMachineId);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -253,6 +361,46 @@ export default function MaintenanceScreen() {
           onEdit={openEdit}
           onStatus={updateStatus}
         />
+
+        <Card title="Service history" subtitle="Individual machine records">
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.historyFilterRow}>
+            <Pressable
+              style={[styles.option, historyMachineId === 'all' && styles.optionActive]}
+              onPress={() => setHistoryMachineId('all')}
+            >
+              <Text style={[styles.optionText, historyMachineId === 'all' && styles.optionTextActive]}>All machines</Text>
+            </Pressable>
+            {machines.map((machine) => (
+              <Pressable
+                key={machine.id}
+                style={[styles.option, historyMachineId === machine.id && styles.optionActive]}
+                onPress={() => setHistoryMachineId(machine.id)}
+              >
+                <Text style={[styles.optionText, historyMachineId === machine.id && styles.optionTextActive]}>
+                  {machine.asset_code}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+
+          {filteredHistory.length === 0 ? (
+            <Text style={styles.emptyText}>No service records found.</Text>
+          ) : filteredHistory.map((record) => (
+            <View key={record.id} style={styles.historyRow}>
+              <View style={styles.historyCopy}>
+                <Text style={styles.jobName}>{record.machines?.name ?? 'Machine'}</Text>
+                <Text style={styles.task}>{record.summary}</Text>
+                <Text style={styles.meta}>
+                  {formatDate(record.service_date)} · {record.duration_minutes} min · ${record.cost.toFixed(2)}
+                </Text>
+                {record.parts_replaced ? <Text style={styles.historyDetail}>Parts: {record.parts_replaced}</Text> : null}
+                {record.remarks ? <Text style={styles.historyDetail}>Remarks: {record.remarks}</Text> : null}
+                <Text style={styles.historyDetail}>Technician: {record.profiles?.full_name ?? 'Unknown'}</Text>
+              </View>
+              <Pill label={statusLabel(record.status_after)} tone={statusTone(record.status_after)} />
+            </View>
+          ))}
+        </Card>
       </ScrollView>
 
       <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
@@ -310,6 +458,93 @@ export default function MaintenanceScreen() {
             {error ? <Text style={styles.modalError}>{error}</Text> : null}
             <Pressable style={styles.saveButton} onPress={() => void saveSchedule()} disabled={loading}>
               <Text style={styles.saveText}>{loading ? 'Saving...' : editing ? 'Save changes' : 'Create schedule'}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={serviceModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setServiceModalVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Record completed service</Text>
+              <Pressable onPress={() => setServiceModalVisible(false)}>
+                <Text style={styles.closeText}>Close</Text>
+              </Pressable>
+            </View>
+
+            <Text style={styles.label}>{completingSchedule?.machines?.name ?? 'Machine'} · {completingSchedule?.title ?? 'Service'}</Text>
+            <TextInput
+              value={serviceForm.service_date}
+              onChangeText={(value) => setServiceForm((current) => ({ ...current, service_date: value }))}
+              style={styles.input}
+              placeholder="Service date (YYYY-MM-DD)"
+              placeholderTextColor={colors.textMuted}
+            />
+            <TextInput
+              value={serviceForm.summary}
+              onChangeText={(value) => setServiceForm((current) => ({ ...current, summary: value }))}
+              style={[styles.input, styles.textArea]}
+              placeholder="Service description"
+              placeholderTextColor={colors.textMuted}
+              multiline
+            />
+            <TextInput
+              value={serviceForm.parts_replaced}
+              onChangeText={(value) => setServiceForm((current) => ({ ...current, parts_replaced: value }))}
+              style={[styles.input, styles.textArea]}
+              placeholder="Replaced parts"
+              placeholderTextColor={colors.textMuted}
+              multiline
+            />
+            <View style={styles.inlineFields}>
+              <TextInput
+                value={serviceForm.cost}
+                onChangeText={(value) => setServiceForm((current) => ({ ...current, cost: value }))}
+                style={[styles.input, styles.inlineInput]}
+                placeholder="Expense"
+                placeholderTextColor={colors.textMuted}
+                keyboardType="decimal-pad"
+              />
+              <TextInput
+                value={serviceForm.duration_minutes}
+                onChangeText={(value) => setServiceForm((current) => ({ ...current, duration_minutes: value }))}
+                style={[styles.input, styles.inlineInput]}
+                placeholder="Minutes"
+                placeholderTextColor={colors.textMuted}
+                keyboardType="number-pad"
+              />
+            </View>
+            <TextInput
+              value={serviceForm.remarks}
+              onChangeText={(value) => setServiceForm((current) => ({ ...current, remarks: value }))}
+              style={[styles.input, styles.textArea]}
+              placeholder="Technician remarks"
+              placeholderTextColor={colors.textMuted}
+              multiline
+            />
+            <Text style={styles.label}>Status after service</Text>
+            <View style={styles.optionGrid}>
+              {(['operational', 'maintenance_due', 'under_maintenance', 'out_of_service'] as ServiceRow['status_after'][]).map((status) => (
+                <Pressable
+                  key={status}
+                  style={[styles.option, serviceForm.status_after === status && styles.optionActive]}
+                  onPress={() => setServiceForm((current) => ({ ...current, status_after: status }))}
+                >
+                  <Text style={[styles.optionText, serviceForm.status_after === status && styles.optionTextActive]}>
+                    {statusLabel(status)}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {error ? <Text style={styles.modalError}>{error}</Text> : null}
+            <Pressable style={styles.saveButton} onPress={() => void saveServiceRecord()} disabled={loading}>
+              <Text style={styles.saveText}>{loading ? 'Saving...' : 'Save service history'}</Text>
             </Pressable>
           </View>
         </View>
@@ -399,6 +634,39 @@ function normalizeSchedules(rows: unknown[]): ScheduleRow[] {
   });
 }
 
+function normalizeServiceRecords(rows: unknown[]): ServiceRow[] {
+  return rows.map((row) => {
+    const item = row as Record<string, unknown>;
+    const machines = Array.isArray(item.machines) ? item.machines[0] : item.machines;
+    const profiles = Array.isArray(item.profiles) ? item.profiles[0] : item.profiles;
+    return {
+      id: String(item.id),
+      machine_id: String(item.machine_id),
+      schedule_id: typeof item.schedule_id === 'string' ? item.schedule_id : null,
+      service_date: String(item.service_date),
+      summary: String(item.summary),
+      parts_replaced: typeof item.parts_replaced === 'string' ? item.parts_replaced : null,
+      remarks: typeof item.remarks === 'string' ? item.remarks : null,
+      cost: Number(item.cost ?? 0),
+      duration_minutes: Number(item.duration_minutes ?? 0),
+      status_after: (item.status_after as ServiceRow['status_after']) ?? 'operational',
+      machines: machines as ServiceRow['machines'],
+      profiles: profiles as ServiceRow['profiles'],
+    };
+  });
+}
+
+function statusLabel(status: ServiceRow['status_after']) {
+  return status.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function statusTone(status: ServiceRow['status_after']): 'success' | 'warning' | 'danger' | 'info' {
+  if (status === 'operational') return 'success';
+  if (status === 'maintenance_due' || status === 'under_maintenance') return 'warning';
+  if (status === 'out_of_service' || status === 'retired') return 'danger';
+  return 'info';
+}
+
 function formatDate(value: string) {
   const date = new Date(`${value}T00:00:00`);
   if (Number.isNaN(date.getTime())) return value;
@@ -458,4 +726,8 @@ const styles = StyleSheet.create({
   modalError: { color: colors.danger, fontSize: 12 },
   saveButton: { height: 48, borderRadius: radius.md, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
   saveText: { color: colors.surface, fontSize: 14, fontWeight: '800' },
+  historyFilterRow: { gap: 6, paddingBottom: 4 },
+  historyRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.border },
+  historyCopy: { flex: 1 },
+  historyDetail: { color: colors.textSecondary, fontSize: 12, lineHeight: 17, marginTop: 3 },
 });

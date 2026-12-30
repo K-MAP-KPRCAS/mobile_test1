@@ -90,6 +90,7 @@ class ServiceCreate(BaseModel):
     service_date: date
     summary: str = Field(min_length=1)
     parts_replaced: Optional[str] = None
+    remarks: Optional[str] = None
     cost: float = Field(default=0, ge=0)
     duration_minutes: int = Field(default=0, ge=0)
     status_after: MachineStatus = MachineStatus.operational

@@ -103,6 +103,7 @@ export interface ServiceRecord {
   serviceDate: string;
   summary: string;
   partsReplaced?: string | null;
+  remarks?: string | null;
   cost: number;
   durationMinutes: number;
   statusAfter: MachineStatus;
