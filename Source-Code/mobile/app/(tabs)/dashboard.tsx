@@ -186,7 +186,7 @@ export default function DashboardScreen() {
               <View style={[styles.actionIcon, { backgroundColor: colors.successLight }]}><Text style={[styles.actionText, { color: colors.success }]}>✓</Text></View>
               <Text style={styles.actionLabel}>Log service</Text>
             </Pressable>
-            <Pressable style={styles.action} onPress={() => router.push('/(tabs)/profile')}>
+            <Pressable style={styles.action} onPress={() => router.push('/(tabs)/breakdowns')}>
               <View style={[styles.actionIcon, { backgroundColor: colors.dangerLight }]}><Text style={[styles.actionText, { color: colors.danger }]}>!</Text></View>
               <Text style={styles.actionLabel}>Report issue</Text>
             </Pressable>

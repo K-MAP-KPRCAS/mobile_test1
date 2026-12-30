@@ -44,6 +44,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 20 }}>●</Text> }} />
       <Tabs.Screen name="machines/[id]" options={{ href: null, title: 'Machine details' }} />
       <Tabs.Screen name="notifications" options={{ href: null, title: 'Notifications' }} />
+      <Tabs.Screen name="breakdowns" options={{ href: null, title: 'Breakdowns' }} />
     </Tabs>
   );
 }

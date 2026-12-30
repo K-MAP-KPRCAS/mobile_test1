@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 from typing import Optional
 
@@ -73,6 +73,7 @@ class BreakdownCreate(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     description: str = Field(min_length=1)
     severity: BreakdownSeverity = BreakdownSeverity.medium
+    photo_url: Optional[str] = None
 
 
 class BreakdownUpdate(BaseModel):
@@ -82,6 +83,8 @@ class BreakdownUpdate(BaseModel):
     status: Optional[BreakdownStatus] = None
     assigned_to: Optional[str] = None
     resolution_notes: Optional[str] = None
+    photo_url: Optional[str] = None
+    resolved_at: Optional[datetime] = None
 
 
 class ServiceCreate(BaseModel):
