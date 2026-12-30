@@ -70,6 +70,15 @@ export default function MachinesScreen() {
       return;
     }
 
+    if (!isOnline) {
+      const cached = await getCachedMachines();
+      setMachines(cached as unknown as MachineRow[]);
+      setError(cached.length ? 'Showing cached machines.' : 'Offline and no cached machines.');
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+
     let query = supabase
       .from('machines')
       .select('id,asset_code,name,category,location,install_date,status,manufacturer,model_number')

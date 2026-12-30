@@ -9,7 +9,7 @@ service = SupabaseService()
 
 @router.get("")
 def list_notifications(user: CurrentUser = Depends(get_current_user)):
-    rows = service.list("notifications")
+    rows = service.list_for_workshop("notifications", user.workshop_id) if user.workshop_id else []
     return [row for row in rows if row.get("recipient_id") == user.id]
 
 
@@ -19,7 +19,10 @@ def mark_notification_read(
     user: CurrentUser = Depends(get_current_user),
 ):
     notification = service.get("notifications", notification_id)
-    if notification.get("recipient_id") != user.id:
+    if (
+        notification.get("recipient_id") != user.id
+        or (user.workshop_id and notification.get("workshop_id") != user.workshop_id)
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found.")
     return service.update(
         "notifications",

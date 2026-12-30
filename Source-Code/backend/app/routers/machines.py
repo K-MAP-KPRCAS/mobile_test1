@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.security import CurrentUser, require_roles
 from app.schemas import MachineCreate, MachineUpdate
@@ -10,7 +10,9 @@ service = SupabaseService()
 
 @router.get("")
 def list_machines(user: CurrentUser = Depends(require_roles("admin", "technician", "staff"))):
-    return service.list("machines")
+    if not user.workshop_id:
+        return []
+    return service.list_for_workshop("machines", user.workshop_id)
 
 
 @router.get("/{machine_id}")
@@ -18,7 +20,9 @@ def get_machine(
     machine_id: str,
     user: CurrentUser = Depends(require_roles("admin", "technician", "staff")),
 ):
-    return service.get("machines", machine_id)
+    if not user.workshop_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Record not found.")
+    return service.get_for_workshop("machines", machine_id, user.workshop_id)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -37,6 +41,9 @@ def update_machine(
     payload: MachineUpdate,
     user: CurrentUser = Depends(require_roles("admin", "technician")),
 ):
+    if not user.workshop_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Record not found.")
+    service.get_for_workshop("machines", machine_id, user.workshop_id)
     changes = payload.model_dump(mode="json", exclude_unset=True)
     return service.update("machines", machine_id, changes)
 
@@ -46,4 +53,7 @@ def delete_machine(
     machine_id: str,
     user: CurrentUser = Depends(require_roles("admin")),
 ):
+    if not user.workshop_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Record not found.")
+    service.get_for_workshop("machines", machine_id, user.workshop_id)
     service.delete("machines", machine_id)

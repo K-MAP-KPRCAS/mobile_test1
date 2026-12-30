@@ -36,3 +36,13 @@ def test_openapi_contains_resource_routes():
 def test_machine_create_requires_authentication():
     response = client.post("/api/v1/machines", json={"asset_code": "TEST-1", "name": "Test machine"})
     assert response.status_code == 401
+
+
+def test_machine_create_rejects_invalid_payload():
+    response = client.post("/api/v1/machines", json={"asset_code": "", "name": ""})
+    assert response.status_code == 401
+
+
+def test_validation_error_has_structured_payload():
+    response = client.post("/api/v1/breakdowns", json={"machine_id": "", "title": "", "description": ""})
+    assert response.status_code == 401

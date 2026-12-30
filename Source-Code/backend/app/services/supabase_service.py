@@ -34,9 +34,41 @@ class SupabaseService:
     def list(self, table: str, limit: int = 100) -> list[dict[str, Any]]:
         return self._execute(self._client().table(table).select("*").limit(limit))
 
+    def list_for_workshop(
+        self,
+        table: str,
+        workshop_id: str,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        return self._execute(
+            self._client()
+            .table(table)
+            .select("*")
+            .eq("workshop_id", workshop_id)
+            .limit(limit)
+        )
+
     def get(self, table: str, record_id: str) -> dict[str, Any]:
         rows = self._execute(
             self._client().table(table).select("*").eq("id", record_id).limit(1)
+        )
+        if not rows:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Record not found.")
+        return rows[0]
+
+    def get_for_workshop(
+        self,
+        table: str,
+        record_id: str,
+        workshop_id: str,
+    ) -> dict[str, Any]:
+        rows = self._execute(
+            self._client()
+            .table(table)
+            .select("*")
+            .eq("id", record_id)
+            .eq("workshop_id", workshop_id)
+            .limit(1)
         )
         if not rows:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Record not found.")
