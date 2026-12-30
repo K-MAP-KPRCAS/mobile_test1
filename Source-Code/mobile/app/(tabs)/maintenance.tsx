@@ -17,6 +17,8 @@ import { Pill } from '@/components/Pill';
 import { useAuthStore } from '@/store/authStore';
 import { colors, radius, spacing } from '@/theme/tokens';
 import { canLogService, canManageSchedules } from '@/utils/rbac';
+import { queueOfflineMutation } from '@/offline/offlineDatabase';
+import { useSyncStore } from '@/store/syncStore';
 
 type ScheduleStatus = 'scheduled' | 'in_progress' | 'completed' | 'overdue' | 'cancelled';
 
@@ -32,6 +34,7 @@ interface ScheduleRow {
   assigned_technician_id: string | null;
   status: ScheduleStatus;
   is_active: boolean;
+  updated_at: string | null;
   machines?: { name: string; asset_code: string } | null;
   profiles?: { full_name: string } | null;
 }
@@ -86,6 +89,10 @@ const emptyServiceForm = {
 export default function MaintenanceScreen() {
   const role = useAuthStore((state) => state.role);
   const profile = useAuthStore((state) => state.profile);
+  const isOnline = useSyncStore((state) => state.isOnline);
+  const pendingCount = useSyncStore((state) => state.pendingCount);
+  const isSyncing = useSyncStore((state) => state.isSyncing);
+  const conflictCount = useSyncStore((state) => state.conflictCount);
   const canSchedule = canManageSchedules(role);
   const canLog = canLogService(role);
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
@@ -118,7 +125,7 @@ export default function MaintenanceScreen() {
     try {
       let scheduleQuery = supabase
         .from('maintenance_schedules')
-        .select('id,machine_id,title,description,interval_days,next_due_date,last_serviced_date,reminder_days_before,assigned_technician_id,status,is_active,machines(name,asset_code),profiles(full_name)')
+        .select('id,machine_id,title,description,interval_days,next_due_date,last_serviced_date,reminder_days_before,assigned_technician_id,status,is_active,updated_at,machines(name,asset_code),profiles(full_name)')
         .order('next_due_date', { ascending: true });
       let machineQuery = supabase.from('machines').select('id,name,asset_code').order('name');
       let profileQuery = supabase.from('profiles').select('id,full_name,role').in('role', ['admin', 'technician']).order('full_name');
@@ -212,15 +219,24 @@ export default function MaintenanceScreen() {
 
     setLoading(true);
     setError('');
-    const { error: saveError } = editing
-      ? await supabase.from('maintenance_schedules').update(payload).eq('id', editing.id)
-      : await supabase.from('maintenance_schedules').insert(payload);
-    setLoading(false);
-
-    if (saveError) {
-      setError(saveError.message);
-      return;
+    if (!isOnline) {
+      await queueOfflineMutation({
+        operation: editing ? 'update_schedule' : 'create_schedule',
+        entityId: editing?.id ?? null,
+        payload,
+        baseUpdatedAt: editing?.updated_at ?? null,
+      });
+    } else {
+      const { error: saveError } = editing
+        ? await supabase.from('maintenance_schedules').update(payload).eq('id', editing.id)
+        : await supabase.from('maintenance_schedules').insert(payload);
+      if (saveError) {
+        setLoading(false);
+        setError(saveError.message);
+        return;
+      }
     }
+    setLoading(false);
     setModalVisible(false);
     await loadMaintenance(true);
   };
@@ -237,12 +253,22 @@ export default function MaintenanceScreen() {
     }
     if (!supabase) return;
     setError('');
-    const { error: statusError } = await supabase
-      .from('maintenance_schedules')
-      .update({ status, is_active: status !== 'cancelled' })
-      .eq('id', schedule.id);
-    if (statusError) setError(statusError.message);
-    else await loadMaintenance(true);
+    const payload = { status, is_active: status !== 'cancelled' };
+    if (!isOnline) {
+      await queueOfflineMutation({
+        operation: 'update_schedule',
+        entityId: schedule.id,
+        payload,
+        baseUpdatedAt: schedule.updated_at,
+      });
+    } else {
+      const { error: statusError } = await supabase
+        .from('maintenance_schedules')
+        .update(payload)
+        .eq('id', schedule.id);
+      if (statusError) setError(statusError.message);
+      else await loadMaintenance(true);
+    }
   };
 
   const saveServiceRecord = async () => {
@@ -264,7 +290,7 @@ export default function MaintenanceScreen() {
 
     setLoading(true);
     setError('');
-    const { error: recordError } = await supabase.from('service_records').insert({
+    const recordPayload = {
       workshop_id: profile?.workshopId ?? null,
       machine_id: completingSchedule.machine_id,
       schedule_id: completingSchedule.id,
@@ -276,28 +302,43 @@ export default function MaintenanceScreen() {
       cost,
       duration_minutes: duration,
       status_after: serviceForm.status_after,
-    });
-
-    if (recordError) {
-      setLoading(false);
-      setError(recordError.message);
-      return;
+    };
+    if (!isOnline) {
+      await queueOfflineMutation({ operation: 'create_service', payload: recordPayload });
+    } else {
+      const { error: recordError } = await supabase.from('service_records').insert(recordPayload);
+      if (recordError) {
+        setLoading(false);
+        setError(recordError.message);
+        return;
+      }
     }
 
-    const { error: statusError } = await supabase
-      .from('maintenance_schedules')
-      .update({
-        status: 'completed',
-        is_active: false,
-        last_serviced_date: serviceForm.service_date,
-      })
-      .eq('id', completingSchedule.id);
+    const completionPayload = {
+      status: 'completed',
+      is_active: false,
+      last_serviced_date: serviceForm.service_date,
+    };
+    if (!isOnline) {
+      await queueOfflineMutation({
+        operation: 'update_schedule',
+        entityId: completingSchedule.id,
+        payload: completionPayload,
+        baseUpdatedAt: completingSchedule.updated_at,
+      });
+    } else {
+      const { error: statusError } = await supabase
+        .from('maintenance_schedules')
+        .update(completionPayload)
+        .eq('id', completingSchedule.id);
+      if (statusError) {
+        setLoading(false);
+        setError(statusError.message);
+        return;
+      }
+    }
 
     setLoading(false);
-    if (statusError) {
-      setError(statusError.message);
-      return;
-    }
     setServiceModalVisible(false);
     setCompletingSchedule(null);
     await loadMaintenance(true);
@@ -335,6 +376,20 @@ export default function MaintenanceScreen() {
         </View>
 
         {error ? <View style={styles.errorCard}><Text style={styles.errorText}>{error}</Text></View> : null}
+        {!isOnline ? (
+          <View style={styles.offlineCard}>
+            <Text style={styles.offlineText}>Offline · {pendingCount} change{pendingCount === 1 ? '' : 's'} pending</Text>
+          </View>
+        ) : pendingCount > 0 ? (
+          <View style={styles.offlineCard}>
+            <Text style={styles.offlineText}>{isSyncing ? 'Syncing pending changes...' : `${pendingCount} change${pendingCount === 1 ? '' : 's'} pending sync`}</Text>
+          </View>
+        ) : null}
+        {conflictCount > 0 ? (
+          <View style={styles.conflictCard}>
+            <Text style={styles.conflictText}>{conflictCount} sync conflict{conflictCount === 1 ? '' : 's'} held for review. Refresh and reapply if needed.</Text>
+          </View>
+        ) : null}
 
         <View style={styles.stats}>
           <View style={styles.stat}><Text style={styles.statValue}>{overdue.length}</Text><Text style={styles.statLabel}>Overdue</Text></View>
@@ -628,6 +683,7 @@ function normalizeSchedules(rows: unknown[]): ScheduleRow[] {
       assigned_technician_id: typeof item.assigned_technician_id === 'string' ? item.assigned_technician_id : null,
       status: (item.status as ScheduleStatus) ?? 'scheduled',
       is_active: Boolean(item.is_active),
+      updated_at: typeof item.updated_at === 'string' ? item.updated_at : null,
       machines: machines as ScheduleRow['machines'],
       profiles: profiles as ScheduleRow['profiles'],
     };
@@ -691,6 +747,10 @@ const styles = StyleSheet.create({
   addText: { color: colors.surface, fontSize: 13, fontWeight: '800' },
   errorCard: { borderRadius: radius.md, backgroundColor: colors.dangerLight, padding: 10 },
   errorText: { color: colors.danger, fontSize: 12 },
+  offlineCard: { borderRadius: radius.md, backgroundColor: colors.warningLight, padding: 10 },
+  offlineText: { color: colors.warning, fontSize: 12, fontWeight: '700' },
+  conflictCard: { borderRadius: radius.md, backgroundColor: colors.dangerLight, padding: 10 },
+  conflictText: { color: colors.danger, fontSize: 12, fontWeight: '700' },
   stats: { flexDirection: 'row', gap: 8 },
   stat: { flex: 1, height: 82, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
   statValue: { color: colors.textPrimary, fontSize: 22, fontWeight: '800' },

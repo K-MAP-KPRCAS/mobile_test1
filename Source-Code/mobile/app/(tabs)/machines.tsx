@@ -19,6 +19,8 @@ import { Pill } from '@/components/Pill';
 import { useAuthStore } from '@/store/authStore';
 import { colors, radius, spacing } from '@/theme/tokens';
 import { canManageMachines } from '@/utils/rbac';
+import { cacheMachines, getCachedMachines } from '@/offline/offlineDatabase';
+import { useSyncStore } from '@/store/syncStore';
 import type { MachineStatus } from '@/types/models';
 
 interface MachineRow {
@@ -46,6 +48,7 @@ export default function MachinesScreen() {
   const role = useAuthStore((state) => state.role);
   const profile = useAuthStore((state) => state.profile);
   const canManage = canManageMachines(role);
+  const isOnline = useSyncStore((state) => state.isOnline);
   const [machines, setMachines] = useState<MachineRow[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -77,11 +80,21 @@ export default function MachinesScreen() {
     }
 
     const { data, error: loadError } = await query;
-    if (loadError) setError(loadError.message);
-    else setMachines((data ?? []) as MachineRow[]);
+    if (loadError) {
+      setError(loadError.message);
+      if (!isOnline) {
+        const cached = await getCachedMachines();
+        setMachines(cached as unknown as MachineRow[]);
+        setError('Offline data');
+      }
+    } else {
+      const rows = (data ?? []) as MachineRow[];
+      setMachines(rows);
+      await cacheMachines(profile?.workshopId ?? null, rows as unknown as Record<string, unknown>[]);
+    }
     setLoading(false);
     setRefreshing(false);
-  }, [profile?.workshopId]);
+  }, [profile?.workshopId, isOnline]);
 
   useEffect(() => {
     void loadMachines();

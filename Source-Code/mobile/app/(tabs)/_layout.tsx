@@ -4,11 +4,15 @@ import { Text } from 'react-native';
 import { useAuthStore } from '@/store/authStore';
 import { colors } from '@/theme/tokens';
 import { canViewReports } from '@/utils/rbac';
+import { useSyncStore } from '@/store/syncStore';
 
 export default function TabsLayout() {
   const role = useAuthStore((state) => state.role);
   const profile = useAuthStore((state) => state.profile);
   const isLoading = useAuthStore((state) => state.isLoading);
+  const isOnline = useSyncStore((state) => state.isOnline);
+  const pendingCount = useSyncStore((state) => state.pendingCount);
+  const isSyncing = useSyncStore((state) => state.isSyncing);
 
   if (isLoading) return null;
   if (!profile) return <Redirect href="/(auth)/login" />;
@@ -32,7 +36,14 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="dashboard" options={{ title: 'Home', tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 20 }}>⌂</Text> }} />
       <Tabs.Screen name="machines" options={{ title: 'Machines', tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 20 }}>▦</Text> }} />
-      <Tabs.Screen name="maintenance" options={{ title: 'Maintenance', tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 20 }}>◷</Text> }} />
+      <Tabs.Screen
+        name="maintenance"
+        options={{
+          title: 'Maintenance',
+          tabBarBadge: pendingCount > 0 ? String(pendingCount) : undefined,
+          tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 20 }}>◷</Text>,
+        }}
+      />
       <Tabs.Screen
         name="reports"
         options={{

@@ -13,6 +13,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
+import { queueOfflineMutation } from '@/offline/offlineDatabase';
+import { useSyncStore } from '@/store/syncStore';
 
 import { supabase } from '@/api/supabase';
 import { Card } from '@/components/Card';
@@ -35,6 +37,7 @@ interface BreakdownRow {
   resolution_notes: string | null;
   resolved_at: string | null;
   created_at: string;
+  updated_at: string | null;
   machines?: { name: string; asset_code: string } | null;
   profiles?: { full_name: string } | null;
   assigned_profile?: { full_name: string } | null;
@@ -63,6 +66,10 @@ const emptyReport = {
 export default function BreakdownsScreen() {
   const profile = useAuthStore((state) => state.profile);
   const role = useAuthStore((state) => state.role);
+  const isOnline = useSyncStore((state) => state.isOnline);
+  const pendingCount = useSyncStore((state) => state.pendingCount);
+  const isSyncing = useSyncStore((state) => state.isSyncing);
+  const conflictCount = useSyncStore((state) => state.conflictCount);
   const canManage = role === 'admin';
   const canResolve = role === 'admin' || role === 'technician';
   const [breakdowns, setBreakdowns] = useState<BreakdownRow[]>([]);
@@ -94,7 +101,7 @@ export default function BreakdownsScreen() {
     try {
       let breakdownQuery = supabase
         .from('breakdowns')
-        .select('id,machine_id,title,description,severity,status,photo_url,assigned_to,resolution_notes,resolved_at,created_at,machines(name,asset_code)')
+        .select('id,machine_id,title,description,severity,status,photo_url,assigned_to,resolution_notes,resolved_at,created_at,updated_at,machines(name,asset_code)')
         .order('created_at', { ascending: false });
       let machineQuery = supabase.from('machines').select('id,name,asset_code').order('name');
       let technicianQuery = supabase
@@ -182,7 +189,7 @@ export default function BreakdownsScreen() {
 
     setLoading(true);
     setError('');
-    const { error: reportError } = await supabase.from('breakdowns').insert({
+    const payload = {
       workshop_id: profile?.workshopId ?? null,
       machine_id: report.machine_id,
       reported_by: profile?.id ?? null,
@@ -191,13 +198,18 @@ export default function BreakdownsScreen() {
       severity: report.severity,
       status: 'open',
       photo_url: report.photo_url || null,
-    });
-    setLoading(false);
-
-    if (reportError) {
-      setError(reportError.message);
-      return;
+    };
+    if (!isOnline) {
+      await queueOfflineMutation({ operation: 'create_breakdown', payload });
+    } else {
+      const { error: reportError } = await supabase.from('breakdowns').insert(payload);
+      if (reportError) {
+        setLoading(false);
+        setError(reportError.message);
+        return;
+      }
     }
+    setLoading(false);
     setReport(emptyReport);
     setReportVisible(false);
     await loadBreakdowns(true);
@@ -223,16 +235,25 @@ export default function BreakdownsScreen() {
       resolution_notes: resolutionNotes.trim() || null,
       resolved_at: resolved ? new Date().toISOString() : null,
     };
-    const { error: updateError } = await supabase
-      .from('breakdowns')
-      .update(payload)
-      .eq('id', selected.id);
-    setLoading(false);
-
-    if (updateError) {
-      setError(updateError.message);
-      return;
+    if (!isOnline) {
+      await queueOfflineMutation({
+        operation: 'update_breakdown',
+        entityId: selected.id,
+        payload,
+        baseUpdatedAt: selected.updated_at,
+      });
+    } else {
+      const { error: updateError } = await supabase
+        .from('breakdowns')
+        .update(payload)
+        .eq('id', selected.id);
+      if (updateError) {
+        setLoading(false);
+        setError(updateError.message);
+        return;
+      }
     }
+    setLoading(false);
     setManageVisible(false);
     setSelected(null);
     await loadBreakdowns(true);
@@ -255,6 +276,14 @@ export default function BreakdownsScreen() {
         </View>
 
         {error ? <View style={styles.errorCard}><Text style={styles.errorText}>{error}</Text></View> : null}
+        {!isOnline ? (
+          <View style={styles.offlineCard}><Text style={styles.offlineText}>Offline · {pendingCount} change{pendingCount === 1 ? '' : 's'} pending</Text></View>
+        ) : pendingCount > 0 ? (
+          <View style={styles.offlineCard}><Text style={styles.offlineText}>{isSyncing ? 'Syncing pending changes...' : `${pendingCount} change${pendingCount === 1 ? '' : 's'} pending sync`}</Text></View>
+        ) : null}
+        {conflictCount > 0 ? (
+          <View style={styles.conflictCard}><Text style={styles.conflictText}>{conflictCount} sync conflict{conflictCount === 1 ? '' : 's'} held for review.</Text></View>
+        ) : null}
 
         <Card title="Active reports" subtitle={`${openBreakdowns.length} open`}>
           {openBreakdowns.length === 0 ? (
@@ -498,6 +527,7 @@ function normalizeBreakdowns(rows: unknown[]): BreakdownRow[] {
       resolution_notes: typeof item.resolution_notes === 'string' ? item.resolution_notes : null,
       resolved_at: typeof item.resolved_at === 'string' ? item.resolved_at : null,
       created_at: String(item.created_at),
+      updated_at: typeof item.updated_at === 'string' ? item.updated_at : null,
       machines: machines as BreakdownRow['machines'],
     };
   });
@@ -536,6 +566,10 @@ const styles = StyleSheet.create({
   reportButtonText: { color: colors.surface, fontSize: 13, fontWeight: '800' },
   errorCard: { borderRadius: radius.md, backgroundColor: colors.dangerLight, padding: 10 },
   errorText: { color: colors.danger, fontSize: 12 },
+  offlineCard: { borderRadius: radius.md, backgroundColor: colors.warningLight, padding: 10 },
+  offlineText: { color: colors.warning, fontSize: 12, fontWeight: '700' },
+  conflictCard: { borderRadius: radius.md, backgroundColor: colors.dangerLight, padding: 10 },
+  conflictText: { color: colors.danger, fontSize: 12, fontWeight: '700' },
   emptyText: { color: colors.textSecondary, fontSize: 13, paddingVertical: 6 },
   breakdownCard: { paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border, gap: 8 },
   breakdownImage: { width: '100%', height: 150, borderRadius: radius.md, backgroundColor: '#EEF2F7' },

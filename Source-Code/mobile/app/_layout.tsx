@@ -7,6 +7,7 @@ import { useEffect } from 'react';
 import { supabase } from '@/api/supabase';
 import { useAuthStore } from '@/store/authStore';
 import { useNotifications } from '@/hooks/useNotifications';
+import { useOfflineSync } from '@/hooks/useOfflineSync';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -21,6 +22,7 @@ export default function RootLayout() {
   const initialize = useAuthStore((state) => state.initialize);
   const reset = useAuthStore((state) => state.reset);
   const { syncReminders } = useNotifications();
+  useOfflineSync();
 
   useEffect(() => {
     void initialize();
