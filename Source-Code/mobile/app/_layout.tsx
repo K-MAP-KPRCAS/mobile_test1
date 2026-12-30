@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 
 import { supabase } from '@/api/supabase';
 import { useAuthStore } from '@/store/authStore';
+import { useNotifications } from '@/hooks/useNotifications';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -19,6 +20,7 @@ const queryClient = new QueryClient({
 export default function RootLayout() {
   const initialize = useAuthStore((state) => state.initialize);
   const reset = useAuthStore((state) => state.reset);
+  const { syncReminders } = useNotifications();
 
   useEffect(() => {
     void initialize();
@@ -32,6 +34,10 @@ export default function RootLayout() {
 
     return () => data.subscription.unsubscribe();
   }, [initialize, reset]);
+
+  useEffect(() => {
+    void syncReminders();
+  }, [syncReminders]);
 
   return (
     <SafeAreaProvider>

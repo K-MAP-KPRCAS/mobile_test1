@@ -37,9 +37,13 @@ export default function ProfileScreen() {
           <View style={styles.rolePill}><Text style={styles.roleText}>{profile?.role ?? 'staff'}</Text></View>
         </View>
         <Card title="Account">
-          {['Personal information', 'Notification settings', 'Security'].map((item) => (
+          {['Personal information', 'Security'].map((item) => (
             <Pressable key={item} style={styles.option}><Text style={styles.optionText}>{item}</Text><Text style={styles.chevron}>›</Text></Pressable>
           ))}
+          <Pressable style={styles.option} onPress={() => router.push('/(tabs)/notifications')}>
+            <Text style={styles.optionText}>Notification settings</Text>
+            <Text style={styles.chevron}>›</Text>
+          </Pressable>
         </Card>
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <Pressable

@@ -148,9 +148,14 @@ export default function DashboardScreen() {
             <Text style={styles.eyebrow}>WORKSHOP OVERVIEW</Text>
             <Text style={styles.title}>Good morning, {profile?.fullName.split(' ')[0] ?? 'Alex'}</Text>
           </View>
-          <Pressable style={styles.avatar} onPress={() => router.push('/(tabs)/profile')}>
-            <Text style={styles.avatarText}>{profile?.fullName.split(' ').map((word) => word[0]).join('').slice(0, 2) ?? 'AK'}</Text>
-          </Pressable>
+          <View style={styles.headerActions}>
+            <Pressable style={styles.notificationButton} onPress={() => router.push('/(tabs)/notifications')}>
+              <Text style={styles.notificationIcon}>●</Text>
+            </Pressable>
+            <Pressable style={styles.avatar} onPress={() => router.push('/(tabs)/profile')}>
+              <Text style={styles.avatarText}>{profile?.fullName.split(' ').map((word) => word[0]).join('').slice(0, 2) ?? 'AK'}</Text>
+            </Pressable>
+          </View>
         </View>
 
         {loading ? (
@@ -306,6 +311,9 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, paddingBottom: 32, gap: 14 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  notificationButton: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  notificationIcon: { color: colors.primary, fontSize: 16 },
   eyebrow: { color: colors.textMuted, fontSize: 11, fontWeight: '800', letterSpacing: 0.8 },
   title: { color: colors.textPrimary, fontSize: 24, fontWeight: '800', marginTop: 3 },
   avatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#DCE7F6', alignItems: 'center', justifyContent: 'center' },
