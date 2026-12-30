@@ -165,7 +165,10 @@ python -m pytest -q
 | Health endpoint | Passed |
 | Protected route auth guard | Passed |
 | Supabase environment smoke check | Requires deployment credentials |
-| APK/AAB cloud build | Requires project linking and secret values |
+| Expo dependency validation | Passed — 18/18 |
+| Android preview APK build | Passed — build 90ab0ae3 |
+| Android production AAB build | Passed — build a4201482 |
+| Production runtime credentials | Requires real API/Supabase values |
 
 ## Release checklist
 

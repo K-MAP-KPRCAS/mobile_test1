@@ -14,7 +14,10 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://replace-with-production-api.example.com/api/v1"
+        "EXPO_PUBLIC_API_URL": "http://10.0.2.2:8000/api/v1",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://vflnmdfuzqwczcquxjlg.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_vjBLcajO-lXoBtEAL9QG1A_wktoDMMb",
+        "EAS_BUILD_NO_EXPO_GO_WARNING": "true"
       }
     },
     "production": {
@@ -22,7 +25,10 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://replace-with-production-api.example.com/api/v1"
+        "EXPO_PUBLIC_API_URL": "http://10.0.2.2:8000/api/v1",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://vflnmdfuzqwczcquxjlg.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_vjBLcajO-lXoBtEAL9QG1A_wktoDMMb",
+        "EAS_BUILD_NO_EXPO_GO_WARNING": "true"
       }
     }
   }
