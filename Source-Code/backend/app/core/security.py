@@ -18,6 +18,7 @@ class CurrentUser(BaseModel):
     email: str = ""
     full_name: str = ""
     role: UserRole = "staff"
+    workshop_id: str | None = None
 
 
 def get_current_user(
@@ -64,12 +65,13 @@ def get_current_user(
     role: UserRole = "staff"
     full_name = ""
     email = str(payload.get("email", ""))
+    workshop_id: str | None = None
 
     client = get_supabase_client()
     if client is not None:
         resp = (
             client.table("profiles")
-            .select("role, full_name, email, is_active")
+            .select("role, full_name, email, is_active, workshop_id")
             .eq("id", user_id)
             .single()
             .execute()
@@ -84,8 +86,15 @@ def get_current_user(
             role = profile.get("role", "staff")
             full_name = profile.get("full_name", "")
             email = profile.get("email", email)
+            workshop_id = profile.get("workshop_id")
 
-    return CurrentUser(id=user_id, email=email, full_name=full_name, role=role)
+    return CurrentUser(
+        id=user_id,
+        email=email,
+        full_name=full_name,
+        role=role,
+        workshop_id=workshop_id,
+    )
 
 
 def require_roles(*allowed_roles: UserRole):

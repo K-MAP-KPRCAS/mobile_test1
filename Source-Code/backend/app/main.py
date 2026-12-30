@@ -4,7 +4,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
-from app.routers import breakdowns, health, machines, maintenance, me
+from app.routers import breakdowns, health, machines, maintenance, me, notifications, service_types
 
 app = FastAPI(
     title=settings.app_name,
@@ -25,6 +25,8 @@ app.include_router(me.router, prefix=settings.api_v1_prefix)
 app.include_router(machines.router, prefix=settings.api_v1_prefix)
 app.include_router(maintenance.router, prefix=settings.api_v1_prefix)
 app.include_router(breakdowns.router, prefix=settings.api_v1_prefix)
+app.include_router(service_types.router, prefix=settings.api_v1_prefix)
+app.include_router(notifications.router, prefix=settings.api_v1_prefix)
 
 
 @app.exception_handler(HTTPException)

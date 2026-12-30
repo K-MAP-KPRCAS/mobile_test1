@@ -18,7 +18,9 @@ def create_schedule(
     payload: MaintenanceCreate,
     user: CurrentUser = Depends(require_roles("admin")),
 ):
-    return service.create("maintenance_schedules", {**payload.model_dump(mode="json"), "created_by": user.id})
+    payload_data = payload.model_dump(mode="json")
+    payload_data["workshop_id"] = user.workshop_id
+    return service.create("maintenance_schedules", {**payload_data, "created_by": user.id})
 
 
 @router.patch("/schedules/{schedule_id}")
@@ -44,7 +46,9 @@ def create_service(
     payload: ServiceCreate,
     user: CurrentUser = Depends(require_roles("admin", "technician")),
 ):
+    payload_data = payload.model_dump(mode="json")
+    payload_data["workshop_id"] = user.workshop_id
     return service.create(
         "service_records",
-        {**payload.model_dump(mode="json"), "technician_id": user.id},
+        {**payload_data, "technician_id": user.id},
     )

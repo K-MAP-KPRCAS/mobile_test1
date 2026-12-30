@@ -18,7 +18,9 @@ def create_breakdown(
     payload: BreakdownCreate,
     user: CurrentUser = Depends(require_roles("admin", "technician", "staff")),
 ):
-    return service.create("breakdowns", {**payload.model_dump(mode="json"), "reported_by": user.id})
+    payload_data = payload.model_dump(mode="json")
+    payload_data["workshop_id"] = user.workshop_id
+    return service.create("breakdowns", {**payload_data, "reported_by": user.id})
 
 
 @router.patch("/{breakdown_id}")

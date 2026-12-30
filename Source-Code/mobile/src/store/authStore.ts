@@ -23,7 +23,7 @@ const loadProfile = async (userId: string, email: string): Promise<UserProfile> 
 
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, email, full_name, role, phone, is_active')
+    .select('id, email, full_name, role, phone, is_active, workshop_id')
     .eq('id', userId)
     .single();
 
@@ -37,6 +37,7 @@ const loadProfile = async (userId: string, email: string): Promise<UserProfile> 
     fullName: data.full_name ?? '',
     role: data.role as UserRole,
     phone: data.phone,
+    workshopId: data.workshop_id,
     isActive: data.is_active,
   };
 };

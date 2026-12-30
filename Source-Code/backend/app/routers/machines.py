@@ -26,7 +26,9 @@ def create_machine(
     payload: MachineCreate,
     user: CurrentUser = Depends(require_roles("admin")),
 ):
-    return service.create("machines", {**payload.model_dump(mode="json"), "created_by": user.id})
+    payload_data = payload.model_dump(mode="json")
+    payload_data["workshop_id"] = user.workshop_id
+    return service.create("machines", {**payload_data, "created_by": user.id})
 
 
 @router.patch("/{machine_id}")

@@ -29,6 +29,8 @@ def test_openapi_contains_resource_routes():
     assert "/api/v1/maintenance/services" in paths
     assert "/api/v1/breakdowns" in paths
     assert "/api/v1/me" in paths
+    assert "/api/v1/service-types" in paths
+    assert "/api/v1/notifications" in paths
 
 
 def test_machine_create_requires_authentication():

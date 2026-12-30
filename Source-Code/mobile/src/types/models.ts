@@ -1,5 +1,47 @@
 export type UserRole = 'admin' | 'technician' | 'staff';
 
+export interface Workshop {
+  id: string;
+  name: string;
+  address: string;
+  phone?: string | null;
+  email?: string | null;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface ServiceType {
+  id: string;
+  workshopId?: string | null;
+  name: string;
+  description?: string | null;
+  defaultIntervalDays?: number | null;
+  isActive: boolean;
+}
+
+export type NotificationType =
+  | 'maintenance_due'
+  | 'breakdown_reported'
+  | 'breakdown_resolved'
+  | 'service_completed'
+  | 'system';
+
+export type NotificationStatus = 'unread' | 'read' | 'archived';
+
+export interface AppNotification {
+  id: string;
+  workshopId: string;
+  recipientId: string;
+  type: NotificationType;
+  status: NotificationStatus;
+  title: string;
+  message: string;
+  entityType?: string | null;
+  entityId?: string | null;
+  readAt?: string | null;
+  createdAt: string;
+}
+
 export type MachineStatus =
   | 'operational'
   | 'maintenance_due'
@@ -16,6 +58,7 @@ export interface UserProfile {
   email: string;
   fullName: string;
   role: UserRole;
+  workshopId?: string | null;
   phone?: string | null;
   isActive: boolean;
 }
