@@ -1,15 +1,27 @@
-# apk/
+# Android release artifacts
 
-Release APKs are copied here after a build. Generated artifacts — do not edit by hand.
+Place Expo EAS APK/AAB outputs in this folder for delivery.
 
+## Current release artifacts
+
+- Preview APK: [transitpulse-preview-0.1.0.apk](./transitpulse-preview-0.1.0.apk)
+- Preview build: https://expo.dev/accounts/chandrup/projects/transitpulse/builds/90ab0ae3-8096-45c9-ac6d-7ed29b200cbf
+- Preview download: https://expo.dev/artifacts/eas/QMjD0dwzS6okKseqj44n1DD1QuPgIJ_mBJRJxGaNkTk.apk
+- Production build: https://expo.dev/accounts/chandrup/projects/transitpulse/builds/a4201482-76e9-4d9d-aab6-2f2a8b290720
+
+Preview APK:
 ```powershell
-cd ..\Source-Code
-flutter build apk --release
-Copy-Item ..\Source-Code\build\app\outputs\flutter-apk\app-release.apk .\<app_name>-1.0.0.apk
+cd Source-Code/mobile
+npx eas build --platform android --profile preview
 ```
 
-Install on a connected phone with `adb install -r <file>.apk`, or with
-`flutter install` from `Source-Code/`.
+Production app bundle:
+```powershell
+npx eas build --platform android --profile production
+```
 
-Release builds currently use the Flutter debug signing config. Configure a production
-keystore before publishing to a store.
+Configure real production values before building:
+- `EXPO_PUBLIC_API_URL`
+- `EXPO_PUBLIC_SUPABASE_URL`
+- `EXPO_PUBLIC_SUPABASE_ANON_KEY`
+- Backend `CORS_ORIGINS`, Supabase JWT secret, and service role key
